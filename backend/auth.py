@@ -1,57 +1,35 @@
 
 import os
-import sqlite3
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import jwt
+import psycopg
+from psycopg.errors import UniqueViolation
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field
 from pwdlib import PasswordHash
 
+from database import get_database_connection, initialize_database
+
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
-
-BASE_DIR = Path(__file__).resolve().parent
-DATABASE = BASE_DIR / "users.db"
 
 SECRET_KEY = os.getenv(
     "INSIGHTIQ_SECRET_KEY",
     "development-only-change-this-secret-before-deployment"
 )
+
 ALGORITHM = "HS256"
 TOKEN_EXPIRE_DAYS = 7
 
 password_hash = PasswordHash.recommended()
 security = HTTPBearer()
 
-
-# ---------------- DATABASE ----------------
-
-def get_connection():
-    connection = sqlite3.connect(DATABASE)
-    connection.row_factory = sqlite3.Row
-    return connection
-
-
-def initialize_database():
-    with get_connection() as connection:
-        connection.execute("""
-            CREATE TABLE IF NOT EXISTS users (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                email TEXT NOT NULL UNIQUE,
-                password_hash TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            )
-        """)
-
-
+# Create the PostgreSQL users table when the backend starts.
 initialize_database()
 
-
-# ---------------- REQUEST MODELS ----------------
 
 class SignupRequest(BaseModel):
     name: str = Field(min_length=2, max_length=80)
@@ -64,8 +42,6 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
-# ---------------- TOKEN HELPERS ----------------
-
 def create_access_token(user_id: int):
     expires = datetime.now(timezone.utc) + timedelta(
         days=TOKEN_EXPIRE_DAYS
@@ -76,17 +52,19 @@ def create_access_token(user_id: int):
         "exp": expires
     }
 
-    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+    return jwt.encode(
+        payload,
+        SECRET_KEY,
+        algorithm=ALGORITHM
+    )
 
 
 def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security)
 ):
-    token = credentials.credentials
-
     try:
         payload = jwt.decode(
-            token,
+            credentials.credentials,
             SECRET_KEY,
             algorithms=[ALGORITHM]
         )
@@ -99,15 +77,18 @@ def get_current_user(
             detail="Your session is invalid or has expired."
         )
 
-    with get_connection() as connection:
-        user = connection.execute(
-            """
-            SELECT id, name, email, created_at
-            FROM users
-            WHERE id = ?
-            """,
-            (user_id,)
-        ).fetchone()
+    with get_database_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT id, name, email, created_at
+                FROM users
+                WHERE id = %s
+                """,
+                (user_id,)
+            )
+
+            user = cursor.fetchone()
 
     if not user:
         raise HTTPException(
@@ -115,10 +96,13 @@ def get_current_user(
             detail="User account not found."
         )
 
-    return dict(user)
+    return {
+        "id": user[0],
+        "name": user[1],
+        "email": user[2],
+        "created_at": user[3].isoformat() if user[3] else None
+    }
 
-
-# ---------------- SIGNUP ----------------
 
 @router.post("/register")
 def register_user(data: SignupRequest):
@@ -134,23 +118,24 @@ def register_user(data: SignupRequest):
     hashed_password = password_hash.hash(data.password)
 
     try:
-        with get_connection() as connection:
-            cursor = connection.execute(
-                """
-                INSERT INTO users (name, email, password_hash, created_at)
-                VALUES (?, ?, ?, ?)
-                """,
-                (
-                    name,
-                    email,
-                    hashed_password,
-                    datetime.now(timezone.utc).isoformat()
+        with get_database_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO users (
+                        name,
+                        email,
+                        password_hash
+                    )
+                    VALUES (%s, %s, %s)
+                    RETURNING id
+                    """,
+                    (name, email, hashed_password)
                 )
-            )
 
-            user_id = cursor.lastrowid
+                user_id = cursor.fetchone()[0]
 
-    except sqlite3.IntegrityError:
+    except UniqueViolation:
         raise HTTPException(
             status_code=409,
             detail="An account with this email already exists."
@@ -170,46 +155,45 @@ def register_user(data: SignupRequest):
     }
 
 
-# ---------------- LOGIN ----------------
-
 @router.post("/login")
 def login_user(data: LoginRequest):
     email = data.email.strip().lower()
 
-    with get_connection() as connection:
-        user = connection.execute(
-            """
-            SELECT id, name, email, password_hash
-            FROM users
-            WHERE email = ?
-            """,
-            (email,)
-        ).fetchone()
+    with get_database_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT id, name, email, password_hash
+                FROM users
+                WHERE email = %s
+                """,
+                (email,)
+            )
+
+            user = cursor.fetchone()
 
     if not user or not password_hash.verify(
         data.password,
-        user["password_hash"]
+        user[3]
     ):
         raise HTTPException(
             status_code=401,
             detail="Incorrect email or password."
         )
 
-    token = create_access_token(user["id"])
+    token = create_access_token(user[0])
 
     return {
         "message": "Login successful.",
         "access_token": token,
         "token_type": "bearer",
         "user": {
-            "id": user["id"],
-            "name": user["name"],
-            "email": user["email"]
+            "id": user[0],
+            "name": user[1],
+            "email": user[2]
         }
     }
 
-
-# ---------------- CURRENT USER ----------------
 
 @router.get("/me")
 def get_me(user: dict = Depends(get_current_user)):

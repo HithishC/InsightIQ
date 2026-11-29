@@ -1,7 +1,9 @@
 
 import os
+
 import psycopg
 from fastapi import APIRouter, HTTPException
+
 
 router = APIRouter(prefix="/api/database", tags=["Database"])
 
@@ -15,6 +17,20 @@ def get_database_connection():
     return psycopg.connect(database_url, connect_timeout=10)
 
 
+def initialize_database():
+    with get_database_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS users (
+                    id BIGSERIAL PRIMARY KEY,
+                    name VARCHAR(80) NOT NULL,
+                    email VARCHAR(255) NOT NULL UNIQUE,
+                    password_hash TEXT NOT NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+
+
 @router.get("/status")
 def database_status():
     try:
@@ -24,9 +40,12 @@ def database_status():
                 result = cursor.fetchone()
 
         if result and result[0] == 1:
-            return {"status": "connected", "database": "Supabase PostgreSQL"}
+            return {
+                "status": "connected",
+                "database": "Supabase PostgreSQL"
+            }
 
-        raise RuntimeError("Database test returned an unexpected result.")
+        raise RuntimeError("Database test failed.")
 
     except Exception:
         raise HTTPException(
