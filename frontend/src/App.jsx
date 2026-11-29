@@ -12,11 +12,11 @@ import {
   ResponsiveContainer, Tooltip, XAxis, YAxis
 } from "recharts";
 
-import { checkBackend } from "./services/api";
+import { checkBackend, API_URL } from "./services/api";
 import "./App.css";
 import Reports from "./components/Reports";
 
-const API = "http://127.0.0.1:8000";
+const API = API_URL;
 
 const revenueData = [
   { month: "Jan", revenue: 12000 },

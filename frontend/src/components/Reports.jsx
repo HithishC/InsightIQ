@@ -31,8 +31,8 @@ import {
 } from "recharts";
 
 import "./Reports.css";
+import { API_URL } from "../services/api";
 
-const API = "http://127.0.0.1:8000";
 
 // --------------------------------------------------
 // GENERAL HELPERS
@@ -1225,7 +1225,7 @@ IMPORTANT RULES:
 `;
 
     try {
-      const response = await fetch(`${API}/api/ai/chat`, {
+      const response = await fetch(`${API_URL}/api/ai/chat`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

@@ -1,8 +1,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import AuthPage from "../components/AuthPage";
-
-const API = "http://127.0.0.1:8000";
+import { API_URL } from "../services/api";
 
 const TOKEN_KEY = "insightiq_token";
 const USER_KEY = "insightiq_user";
@@ -27,7 +26,7 @@ export default function AuthGate({ children }) {
       }
 
       try {
-        const response = await fetch(`${API}/api/auth/me`, {
+        const response = await fetch(`${API_URL}/api/auth/me`, {
           headers: {
             Authorization: `Bearer ${token}`,
           },
@@ -75,7 +74,6 @@ export default function AuthGate({ children }) {
   function handleAuthenticated(result) {
     localStorage.setItem(TOKEN_KEY, result.access_token);
     localStorage.setItem(USER_KEY, JSON.stringify(result.user));
-
     setUser(result.user);
   }
 

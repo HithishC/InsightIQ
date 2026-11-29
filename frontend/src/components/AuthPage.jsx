@@ -12,9 +12,8 @@ import {
   LoaderCircle,
   CheckCircle2,
 } from "lucide-react";
+import { API_URL } from "../services/api";
 import "./AuthPage.css";
-
-const API = "http://127.0.0.1:8000";
 
 export default function AuthPage({ onAuthenticated }) {
   const [mode, setMode] = useState("login");
@@ -51,7 +50,7 @@ export default function AuthPage({ onAuthenticated }) {
           ? { name: name.trim(), email: email.trim(), password }
           : { email: email.trim(), password };
 
-      const response = await fetch(`${API}${endpoint}`, {
+      const response = await fetch(`${API_URL}${endpoint}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -71,7 +70,7 @@ export default function AuthPage({ onAuthenticated }) {
     } catch (err) {
       setError(
         err.message === "Failed to fetch"
-          ? "Unable to connect to InsightIQ. Please check whether the backend is running."
+          ? "Unable to connect to InsightIQ. Please check your internet connection or try again."
           : err.message
       );
     } finally {
